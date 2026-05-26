@@ -1,5 +1,9 @@
+import { Languages } from '@/constants/languages';
+import { initDatabase, upsertConversionHistory } from '@/src/db/conversion-history';
+import { AiLangConverter } from '@/src/utils/AiLangConverter';
 import { Allan_400Regular, useFonts } from '@expo-google-fonts/allan';
-import { Audio } from "expo-av";
+import { Audio } from 'expo-av';
+import { useRouter } from 'expo-router';
 import * as Speech from 'expo-speech';
 import {
   ExpoSpeechRecognitionModule,
@@ -10,55 +14,68 @@ import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import DropDownPicker from 'react-native-dropdown-picker';
 
 export default function HomeScreen(){
+  const router = useRouter();
   const [openPrimaryLang, setOpenPrimaryLang] = useState(false);
   const [openToConvertLang, setOpenToConvertLang] = useState(false);
   const [primaryLang, setPrimaryLang] = useState(null);
   const [isSpeaking,setIsSpeaking] = useState(false);
-  const [toConvertLang, setToConvertLang] = useState(null);
+  const [toConvertLang, setToConvertLang] = useState('english');
   const [recognizing, setRecognizing] = useState(false);
   const [transcript, setTranscript] = useState("");
-  const [items, setItems] = useState([
-    { label: 'English', value: 'english' },
-    { label: 'German', value: 'german' },
-  ]);
+  const [items, setItems] = useState(Languages());
+  
   let [fontsLoaded] = useFonts({
     Allan_400Regular,
   });
 
+ const speak = async (text: any, lang: string) => { 
+    await Audio.setAudioModeAsync({
+      allowsRecordingIOS: false, 
+      playsInSilentModeIOS: true,
+      staysActiveInBackground: false,
+      shouldDuckAndroid: true,
+      playThroughEarpieceAndroid: false,
+    });
 
-  useEffect(() => {
-    const setup = async () => {
-      await Audio.requestPermissionsAsync();
+    setTimeout(()=>{
+      Speech.speak(text, {
+      language: lang,
+      onDone: () => {
+        Audio.setAudioModeAsync({
+          allowsRecordingIOS: true,
+          playsInSilentModeIOS: true,
+          staysActiveInBackground: false,
+          shouldDuckAndroid: true,
+          playThroughEarpieceAndroid: true,
+        });
+      },
+    });
+    },800)
 
-      await Audio.setAudioModeAsync({
-        allowsRecordingIOS: false,
-        playsInSilentModeIOS: true,
-        shouldDuckAndroid: true,
-        staysActiveInBackground: false,
-      });
-    };
-
-    setup();
-  }, []);
-
-  const speak = () => {
-    Speech.speak(transcript);
+    
   };
 
   useEffect(()=>{
-    if(!isSpeaking){
-      console.log(transcript)
-      speak();
+    const convert = async()=>{
+        if(!isSpeaking && transcript){
+        console.log(transcript)
+        const response = await AiLangConverter(transcript,toConvertLang)
+        console.log(response.content)
+        setTranscript("")
+        setIsSpeaking(true)
+        speak(response.content,toConvertLang);
+        await initDatabase()
+        upsertConversionHistory(transcript,response.content,toConvertLang)
+      }
     }
+    convert()
   },[isSpeaking])
 
   useSpeechRecognitionEvent("speechstart", () => {
-    //console.log("🟢 speaking started");
     setIsSpeaking(true);
   });
 
   useSpeechRecognitionEvent("speechend", () => {
-    //console.log("🔴 speaking ended");
     setTimeout(()=>setIsSpeaking(false),1000);
   });
   useSpeechRecognitionEvent("start", () => setRecognizing(true));
@@ -80,7 +97,14 @@ export default function HomeScreen(){
       console.warn("Permissions not granted", result);
       return;
     }
-    // Start speech recognition
+    await Audio.setAudioModeAsync({
+      allowsRecordingIOS: true,
+      playsInSilentModeIOS: true,
+      staysActiveInBackground: false,
+      shouldDuckAndroid: true,
+      playThroughEarpieceAndroid: true,
+    });
+
     ExpoSpeechRecognitionModule.start({
       lang: "en-US",
       interimResults: true,
@@ -98,16 +122,6 @@ export default function HomeScreen(){
   <View style={styles.page}>
     <Text style={styles.text}>Word 2 Word</Text>
     <View style={styles.dropDownContainer}>
-      <DropDownPicker
-      open={openPrimaryLang}
-      value={primaryLang}
-      items={items}
-      setOpen={setOpenPrimaryLang}
-      setValue={setPrimaryLang}
-      setItems={setItems}
-      placeholder="Select primary language"
-      style={styles.dropdown}
-    /> 
     <DropDownPicker
       open={openToConvertLang}
       value={toConvertLang}
@@ -126,6 +140,9 @@ export default function HomeScreen(){
     style={styles.button}
     onPress={()=>{stopRecording()}}><Text style={styles.buttonText}>Stop Live Translation</Text></TouchableOpacity>
      </View>
+     <TouchableOpacity onPress={()=>router.push('/(screens)/conversion-history')}>
+        <Text>See Conversion History</Text>
+     </TouchableOpacity>
     </View>
   )
 }
